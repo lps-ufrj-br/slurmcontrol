@@ -1,0 +1,44 @@
+#!/usr/bin/env python3
+# ==============================================================================
+# LPS / UFRJ - undrain-node
+# Utility to resume SLURM nodes in DRAIN / DOWN / INVAL state (Powered by Typer)
+# ==============================================================================
+import subprocess
+import sys
+import typer
+
+app = typer.Typer(
+    help="Resume/Undrain SLURM cluster nodes in DRAIN or DOWN state.",
+    context_settings={"help_option_names": ["-h", "--help"]},
+    add_completion=False,
+)
+
+@app.command()
+def undrain(
+    nodes: str = typer.Argument(
+        ...,
+        help="Node name or expression (e.g., caloba15 or caloba[10-21])",
+    ),
+    reason: str = typer.Option(
+        "Resumed by administrator via undrain-node",
+        "--reason",
+        "-r",
+        help="Reason message string for resuming node",
+    ),
+):
+    """Resume a SLURM node or range of nodes."""
+    cmd = ["scontrol", "update", f"NodeName={nodes}", "State=RESUME", f"Reason={reason}"]
+    typer.echo(f"🔄 Executing: {' '.join(cmd)}")
+    try:
+        res = subprocess.run(cmd, check=True, capture_output=True, text=True)
+        typer.secho(f"✅ Nodes '{nodes}' requested to RESUME successfully.", fg=typer.colors.GREEN, bold=True)
+        if res.stdout.strip():
+            typer.echo(res.stdout.strip())
+    except subprocess.CalledProcessError as e:
+        typer.secho(f"❌ Failed to resume nodes '{nodes}': {e}", fg=typer.colors.RED, err=True)
+        if e.stderr:
+            typer.echo(e.stderr.strip(), err=True)
+        raise typer.Exit(code=1)
+
+if __name__ == "__main__":
+    app()

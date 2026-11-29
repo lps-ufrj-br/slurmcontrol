@@ -92,10 +92,6 @@ install: check-root ## Run the complete setup sequentially (Steps 1 to 5)
 	@./$(SCRIPTS_DIR)/02_install_base.sh
 	@./$(SCRIPTS_DIR)/03_install_database.sh
 	@./$(SCRIPTS_DIR)/04_install_slurm_master.sh
-	@read -p "[?] Do you want to install Slurm-Web dashboard? [y/N]: " in_web; \
-	if [[ "$$in_web" =~ ^[yY]([eE][sS])?$$ ]]; then \
-		./$(SCRIPTS_DIR)/05_install_slurmweb.sh; \
-	fi
 	@echo ""
 	@echo "=============================================================================="
 	@echo "🎉 SLURM Controller installation complete! Please reboot (sudo make reboot)."
@@ -110,7 +106,7 @@ network: check-root ## [Step 1] Configure static networking and hostname
 	./$(SCRIPTS_DIR)/01_setup_network.sh "$$IP_TO_USE" "$$HOST_TO_USE"
 
 .PHONY: base
-base: check-root ## [Step 2] Install base utilities, NFS shares, Kerberos & LDAP
+base: check-root ## [Step 2] Install base utilities, NFS market_place & LDAP NSS
 	@./$(SCRIPTS_DIR)/02_install_base.sh
 
 .PHONY: db
@@ -120,10 +116,6 @@ db: check-root ## [Step 3] Install MariaDB & slurm_acct_db database
 .PHONY: master
 master: check-root ## [Step 4] Install munge master, slurmctld & slurmdbd
 	@./$(SCRIPTS_DIR)/04_install_slurm_master.sh
-
-.PHONY: web
-web: check-root ## [Step 5] Install Slurm-Web & slurmrestd
-	@./$(SCRIPTS_DIR)/05_install_slurmweb.sh
 
 # ------------------------------------------------------------------------------
 # Cluster Operations:

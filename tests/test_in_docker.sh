@@ -86,15 +86,15 @@ run_step_01() {
 
 run_step_02() {
     echo -e "\n${C_BOLD}------------------------------------------------------------------------------${C_RESET}"
-    echo -e "${C_BOLD}🧪 Testing Step 02: Base Utilities, NFS & Authentication${C_RESET}"
+    echo -e "${C_BOLD}🧪 Testing Step 02: Base Utilities, NFS & LDAP NSS${C_RESET}"
     echo -e "${C_BOLD}------------------------------------------------------------------------------${C_RESET}"
     if ./scripts/02_install_base.sh; then
-        if grep -q "vm.panic_on_oom" /etc/sysctl.conf && grep -q "/mnt/market_place" /etc/fstab && [ -f /etc/krb5.conf ]; then
-            TEST_RESULTS+=("${C_GREEN}[✓] Step 02: Base Utilities & Kerberos/LDAP Config ..... PASSED${C_RESET}")
+        if grep -q "vm.panic_on_oom" /etc/sysctl.conf && grep -q "/mnt/market_place" /etc/fstab && [ -f /etc/nslcd.conf ]; then
+            TEST_RESULTS+=("${C_GREEN}[✓] Step 02: Base Utilities & LDAP NSS Config ..... PASSED${C_RESET}")
             return 0
         fi
     fi
-    TEST_RESULTS+=("${C_RED}[✗] Step 02: Base Utilities & Kerberos/LDAP Config ..... FAILED${C_RESET}")
+    TEST_RESULTS+=("${C_RED}[✗] Step 02: Base Utilities & LDAP NSS Config ..... FAILED${C_RESET}")
     return 1
 }
 

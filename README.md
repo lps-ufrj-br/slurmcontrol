@@ -22,10 +22,9 @@ slurmcontrol/
 ├── .gitignore                      # Git ignored patterns
 ├── scripts/
 │   ├── 01_setup_network.sh         # Static network 146.164.147.4, hostname & sudoers
-│   ├── 02_install_base.sh          # Sysctl, resilient NFS mounts, Kerberos/LDAP & SSHD
+│   ├── 02_install_base.sh          # Sysctl, resilient NFS market_place & LDAP NSS
 │   ├── 03_install_database.sh      # MariaDB server, InnoDB tuning & slurm_acct_db setup
 │   ├── 04_install_slurm_master.sh  # Munge master, slurmctld, slurmdbd & sync to marketplace
-│   ├── 05_install_slurmweb.sh      # Slurm-Web dashboard UI & slurmrestd (optional)
 │   └── build_slurm_deb.sh          # Official SLURM compiler & Debian package generator (fpm)
 ├── files/
 │   ├── tools/
@@ -37,11 +36,9 @@ slurmcontrol/
 │   │   ├── slurmdbd.conf           # Accounting daemon database configuration
 │   │   ├── slurmctld.service       # Systemd unit for the central controller
 │   │   └── slurmdbd.service        # Systemd unit for the database daemon
-│   ├── slurmweb/                   # Configuration templates for Slurm-Web UI
 │   ├── 60-lps-sshd.conf            # SSH server drop-in
 │   ├── timesyncd.conf              # NTP configuration (crucial for slurmctld)
-│   ├── krb5.conf                   # Kerberos client template
-│   └── nslcd.conf                  # LDAP client template
+│   └── nslcd.conf                  # LDAP NSS client template
 └── tests/
     └── test_in_docker.sh           # Automated Docker validation in Debian 13 (Trixie)
 ```
@@ -61,10 +58,9 @@ sudo make install
 
 # Or execute specific steps individually:
 sudo make network           # [Step 1] Configure static networking and hostname (interactive)
-sudo make base              # [Step 2] Install base utilities, NFS shares, Kerberos & LDAP
+sudo make base              # [Step 2] Install base utilities, NFS market_place & LDAP NSS
 sudo make db                # [Step 3] Install MariaDB & slurm_acct_db database
 sudo make master            # [Step 4] Install munge master, slurmctld & slurmdbd
-sudo make web               # [Step 5] Configure Slurm-Web dashboard & slurmrestd (optional)
 
 # 🔧 Cluster Management Utilities:
 sudo make reconfig          # Validate slurm.conf, publish to marketplace & live reload cluster
@@ -147,11 +143,10 @@ For administrators performing the installation manually, this section documents 
 - Applies static IP (`146.164.147.4/24`), gateway (`146.164.147.1`), and search domain (`lps.ufrj.br`) in `/etc/network/interfaces`.
 - Configures `cluster ALL=(ALL:ALL) NOPASSWD: ALL` in `/etc/sudoers.d/cluster`.
 
-### Step 2: System Hardening, NFS & Authentication
+### Step 2: System Hardening, NFS market_place & LDAP NSS
 - Kernel OOM reboot constraints (`vm.panic_on_oom=1`, `kernel.panic=10`).
-- Mounts `/home`, `/mnt/market_place`, and `/mnt/shared/storage03/projects` using `_netdev,nofail,bg,intr`.
-- Debconf preseeding for silent installation of `krb5-user`, `libpam-krb5`, `libnss-ldapd`, `nslcd`.
-- Enables `pam_mkhomedir.so`.
+- Mounts `/mnt/market_place` using `_netdev,nofail,bg,intr` (dedicated for Slurm build, config, and munge keys).
+- Debconf preseeding for silent installation of `libnss-ldapd` and `nslcd` (resolves LDAP users/groups for Slurm without Kerberos or `/home` mounting).
 
 ### Step 3: Database & Accounting Backend (MariaDB)
 - Installs `mariadb-server` and applies InnoDB performance tuning in `/etc/mysql/mariadb.conf.d/60-slurm-innodb.cnf`.
@@ -163,6 +158,3 @@ For administrators performing the installation manually, this section documents 
 - Deploys `slurm.conf` and `slurmdbd.conf`, starts `slurmdbd` first, then starts `slurmctld`.
 - Deploys cluster management tools (`undrain-node`, `slurm-reserve`, `slurm-sync-config`) into `/usr/local/sbin/`.
 - Initializes default cluster and account in the accounting database (`sacctmgr add cluster caloba`).
-
-### Step 5: Slurm-Web Dashboard & REST Daemon (Optional)
-- Configures `slurmrestd` and web gateway for visual monitoring and HTTP API integration.

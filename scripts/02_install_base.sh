@@ -1,28 +1,30 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # ==============================================================================
 # LPS / UFRJ - 02_install_base.sh
-# Debian 13 (Trixie) - Base Utilities, NFS Shares, Kerberos & LDAP
+# Debian 13 (Trixie) - Base Utilities, Storage (NFS market_place) & LDAP NSS
+# Target Host: SLURM Master Node (slurm-server)
+# ==============================================================================
+# NOTE: No Kerberos and No /home mounts on the SLURM Controller!
+# This node only resolves LDAP account names/UIDs for Slurm and mounts
+# /mnt/market_place for cluster-wide slurm.conf/munge.key distribution.
 # ==============================================================================
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-WORK_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+WORK_DIR="$(dirname "$SCRIPT_DIR")"
 
+# Carregar variáveis do config.env
 if [ -f "$WORK_DIR/config.env" ]; then
     # shellcheck disable=SC1091
     source "$WORK_DIR/config.env"
 fi
 
-KERBEROS_REALM="${KERBEROS_REALM:-LPS.UFRJ.BR}"
-KERBEROS_SERVER="${KERBEROS_SERVER:-auth-server.lps.ufrj.br}"
 LDAP_SERVER="${LDAP_SERVER:-ldap://auth-server.lps.ufrj.br}"
 LDAP_BASE_DN="${LDAP_BASE_DN:-dc=lps,dc=ufrj,dc=br}"
 NFS_MARKETPLACE="${NFS_MARKETPLACE:-10.1.1.202:/volume1/market_place}"
-NFS_PROJECTS="${NFS_PROJECTS:-10.1.1.204:/shares/projects}"
-NFS_HOMES="${NFS_HOMES:-10.1.1.202:/volume1/homes}"
 
 echo "=============================================================================="
-echo "📦 [Step 2/5] Installing Base Utilities, NFS & Authentication (Debian 13)"
+echo "📦 [Step 2/5] Installing Base Utilities, NFS market_place & LDAP NSS (Debian 13)"
 echo "=============================================================================="
 
 export DEBIAN_FRONTEND=noninteractive
@@ -43,13 +45,11 @@ apt-get install -y \
     nfs-common \
     htop screen tmux rsync curl wget vim git ufw \
     python3 python3-pip python3-typer \
-    libpam-mkhomedir debconf-utils
+    debconf-utils
 
-# 3. Resilient NFS Mounts in /etc/fstab
-echo "💾 Configuring NFS mounts with boot hang protection (_netdev,nofail)..."
+# 3. Resilient NFS Mount for /mnt/market_place in /etc/fstab
+echo "💾 Configuring NFS market_place mount with boot hang protection (_netdev,nofail)..."
 mkdir -p /mnt/market_place
-mkdir -p /mnt/shared/storage03/projects
-mkdir -p /home
 
 add_fstab_entry() {
     local share="$1"
@@ -61,55 +61,39 @@ add_fstab_entry() {
 }
 
 add_fstab_entry "$NFS_MARKETPLACE" "/mnt/market_place"
-add_fstab_entry "$NFS_PROJECTS" "/mnt/shared/storage03/projects"
-add_fstab_entry "$NFS_HOMES" "/home"
-
 mount -a 2>/dev/null || true
 
-# 4. Silent Debconf Preseeding for Kerberos & LDAP
-echo "🤫 Preseeding Debconf for silent non-interactive installation..."
+# 4. Silent Debconf Preseeding for LDAP NSS Name Resolution
+echo "🤫 Preseeding Debconf for silent LDAP NSS name resolution..."
 cat <<EOF | debconf-set-selections
-krb5-config krb5-config/default_realm string $KERBEROS_REALM
-krb5-config krb5-config/kerberos_servers string $KERBEROS_SERVER
-krb5-config krb5-config/admin_server string $KERBEROS_SERVER
 nslcd nslcd/ldap-uris string $LDAP_SERVER
 nslcd nslcd/ldap-base string $LDAP_BASE_DN
-libpam-runtime libpam-runtime/profiles multiselect unix, krb5, ldap, mkhomedir
 EOF
 
 apt-get install -y -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" \
-    krb5-user libpam-krb5 libnss-ldapd nslcd
+    libnss-ldapd libpam-ldapd nslcd
 
-# 5. Deploy configuration templates
-if [ -f "$WORK_DIR/files/krb5.conf" ]; then
-    cp "$WORK_DIR/files/krb5.conf" /etc/krb5.conf
-fi
+# 5. Configure nsswitch.conf so Slurm can resolve LDAP users/groups
+echo "⚙️ Configuring /etc/nsswitch.conf for LDAP name resolution..."
+sed -i 's/^passwd:.*/passwd:         files systemd ldap/' /etc/nsswitch.conf
+sed -i 's/^group:.*/group:          files systemd ldap/' /etc/nsswitch.conf
+sed -i 's/^shadow:.*/shadow:         files ldap/' /etc/nsswitch.conf
 
+# 6. Deploy nslcd.conf if provided
 if [ -f "$WORK_DIR/files/nslcd.conf" ]; then
     cp "$WORK_DIR/files/nslcd.conf" /etc/nslcd.conf
-    chmod 0640 /etc/nslcd.conf || true
+    sed -i "s|ldap://auth-server.lps.ufrj.br|$LDAP_SERVER|g" /etc/nslcd.conf
+    sed -i "s|dc=lps,dc=ufrj,dc=br|$LDAP_BASE_DN|g" /etc/nslcd.conf
+    chmod 640 /etc/nslcd.conf
 fi
 
-# 6. Ensure PAM automatic home directory creation
-if ! grep -q "pam_mkhomedir.so" /etc/pam.d/common-session; then
-    echo "session required pam_mkhomedir.so skel=/etc/skel/ umask=022" >> /etc/pam.d/common-session
-fi
-
-# 7. Configure Drop-in SSHD
-mkdir -p /etc/ssh/sshd_config.d
-if [ -f "$WORK_DIR/files/60-lps-sshd.conf" ]; then
-    cp "$WORK_DIR/files/60-lps-sshd.conf" /etc/ssh/sshd_config.d/60-lps-sshd.conf
-fi
-
-# 8. Configure NTP/systemd-timesyncd
+# 7. Configure Timesyncd (NTP)
 if [ -f "$WORK_DIR/files/timesyncd.conf" ]; then
-    mkdir -p /etc/systemd
     cp "$WORK_DIR/files/timesyncd.conf" /etc/systemd/timesyncd.conf
 fi
 
-if [ ! -f /.dockerenv ]; then
-    systemctl restart nslcd || true
-    systemctl restart ssh || systemctl restart sshd || true
-fi
+# 8. Restart name resolution and system services
+systemctl restart nslcd || true
+systemctl restart systemd-timesyncd 2>/dev/null || true
 
-echo "✅ Base system, NFS, Kerberos, and LDAP installation completed successfully!"
+echo "✅ Base utilities, NFS market_place, and LDAP NSS configured successfully!"

@@ -20,10 +20,10 @@ C_CYAN   := \033[36m
 C_WHITE  := \033[37m
 
 # Variables from config.env (with fallbacks)
-DEFAULT_HOSTNAME ?= $(shell awk -F'[:-]' '/NODE_HOSTNAME=/ {gsub(/["}]/, ""); print $$NF}' $(CONFIG_ENV) 2>/dev/null || echo "slurm-server")
-DEFAULT_IP       ?= $(shell awk -F'[:-]' '/NODE_IP=/ {gsub(/["}]/, ""); print $$NF}' $(CONFIG_ENV) 2>/dev/null || echo "146.164.147.4")
-DEFAULT_GATEWAY  ?= $(shell awk -F'[:-]' '/GATEWAY=/ {gsub(/["}]/, ""); print $$NF}' $(CONFIG_ENV) 2>/dev/null || echo "146.164.147.1")
-DEFAULT_NETMASK  ?= $(shell awk -F'[:-]' '/NETMASK=/ {gsub(/["}]/, ""); print $$NF}' $(CONFIG_ENV) 2>/dev/null || echo "24")
+DEFAULT_HOSTNAME ?= $(shell awk -F'=' '/NODE_HOSTNAME=/ {gsub(/["$${}]/, ""); split($$2, a, ":-"); print (length(a)>1 ? a[2] : a[1])}' $(CONFIG_ENV) 2>/dev/null || echo "slurm-server")
+DEFAULT_IP       ?= $(shell awk -F'=' '/NODE_IP=/ {gsub(/["$${}]/, ""); split($$2, a, ":-"); print (length(a)>1 ? a[2] : a[1])}' $(CONFIG_ENV) 2>/dev/null || echo "146.164.147.4")
+DEFAULT_GATEWAY  ?= $(shell awk -F'=' '/GATEWAY=/ {gsub(/["$${}]/, ""); split($$2, a, ":-"); print (length(a)>1 ? a[2] : a[1])}' $(CONFIG_ENV) 2>/dev/null || echo "146.164.147.1")
+DEFAULT_NETMASK  ?= $(shell awk -F'=' '/NETMASK=/ {gsub(/["$${}]/, ""); split($$2, a, ":-"); print (length(a)>1 ? a[2] : a[1])}' $(CONFIG_ENV) 2>/dev/null || echo "24")
 
 NODE_HOSTNAME ?= $(DEFAULT_HOSTNAME)
 NODE_IP       ?= $(DEFAULT_IP)
@@ -41,10 +41,10 @@ help: ## Display this help menu with instructions and available targets
 	@echo ""
 	@echo "📋 Step-by-Step Installation:"
 	@printf "  $(C_GREEN)%-20s$(C_RESET) %s\n" "[Step 1] network" "Configure static network, hostname, and NOPASSWD sudo"
-	@printf "  $(C_GREEN)%-20s$(C_RESET) %s\n" "[Step 2] base" "Install base packages, NFS mounts, Kerberos & LDAP"
+	@printf "  $(C_GREEN)%-20s$(C_RESET) %s\n" "[Step 2] base" "Install base packages, NFS market_place & LDAP NSS"
 	@printf "  $(C_GREEN)%-20s$(C_RESET) %s\n" "[Step 3] db" "Install MariaDB & configure slurm_acct_db database"
 	@printf "  $(C_GREEN)%-20s$(C_RESET) %s\n" "[Step 4] master" "Install munge master, slurmctld, slurmdbd & sync to marketplace"
-	@printf "  $(C_YELLOW)%-20s$(C_RESET) %s\n" "[Step 5] web" "Configure Slurm-Web dashboard & slurmrestd (optional)"
+	@printf "  $(C_GREEN)%-20s$(C_RESET) %s\n" "[Step 5] docker" "Install Docker CE & container runtime"
 	@echo ""
 	@echo "🔧 Cluster Operations & Utilities:"
 	@printf "  $(C_BLUE)%-20s$(C_RESET) %s\n" "reconfig" "Broadcast live cluster reconfiguration (scontrol reconfigure)"
@@ -92,6 +92,7 @@ install: check-root ## Run the complete setup sequentially (Steps 1 to 5)
 	@./$(SCRIPTS_DIR)/02_install_base.sh
 	@./$(SCRIPTS_DIR)/03_install_database.sh
 	@./$(SCRIPTS_DIR)/04_install_slurm_master.sh
+	@./$(SCRIPTS_DIR)/05_install_docker.sh
 	@echo ""
 	@echo "=============================================================================="
 	@echo "🎉 SLURM Controller installation complete! Please reboot (sudo make reboot)."
@@ -116,6 +117,10 @@ db: check-root ## [Step 3] Install MariaDB & slurm_acct_db database
 .PHONY: master
 master: check-root ## [Step 4] Install munge master, slurmctld & slurmdbd
 	@./$(SCRIPTS_DIR)/04_install_slurm_master.sh
+
+.PHONY: docker
+docker: check-root ## [Step 5] Install Docker CE & container runtime
+	@./$(SCRIPTS_DIR)/05_install_docker.sh
 
 # ------------------------------------------------------------------------------
 # Cluster Operations:

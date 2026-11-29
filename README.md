@@ -25,8 +25,10 @@ slurmcontrol/
 │   ├── 02_install_base.sh          # Sysctl, resilient NFS market_place & LDAP NSS
 │   ├── 03_install_database.sh      # MariaDB server, InnoDB tuning & slurm_acct_db setup
 │   ├── 04_install_slurm_master.sh  # Munge master, slurmctld, slurmdbd & sync to marketplace
+│   ├── 05_install_docker.sh        # Docker CE, compose plugin & maintenance automation
 │   └── build_slurm_deb.sh          # Official SLURM compiler & Debian package generator (fpm)
 ├── files/
+│   ├── 00-main-message             # MOTD login banner for the SLURM Controller
 │   ├── tools/
 │   │   ├── undrain-node            # Admin CLI to resume DRAIN/DOWN nodes
 │   │   ├── slurm-reserve           # Admin CLI to manage compute reservations
@@ -61,6 +63,7 @@ sudo make network           # [Step 1] Configure static networking and hostname 
 sudo make base              # [Step 2] Install base utilities, NFS market_place & LDAP NSS
 sudo make db                # [Step 3] Install MariaDB & slurm_acct_db database
 sudo make master            # [Step 4] Install munge master, slurmctld & slurmdbd
+sudo make docker            # [Step 5] Install Docker CE & maintenance automation
 
 # 🔧 Cluster Management Utilities:
 sudo make reconfig          # Validate slurm.conf, publish to marketplace & live reload cluster
@@ -158,3 +161,9 @@ For administrators performing the installation manually, this section documents 
 - Deploys `slurm.conf` and `slurmdbd.conf`, starts `slurmdbd` first, then starts `slurmctld`.
 - Deploys cluster management tools (`undrain-node`, `slurm-reserve`, `slurm-sync-config`) into `/usr/local/sbin/`.
 - Initializes default cluster and account in the accounting database (`sacctmgr add cluster caloba`).
+
+### Step 5: Docker CE & Container Runtime
+- Installs official Docker CE, CLI, and Docker Compose plugins for Debian.
+- Configures `/etc/docker/daemon.json` with log rotation limits (`50m`, max 3 files).
+- Adds the local cluster administrator (`cluster`) to the `docker` group.
+- Enables and starts the Docker daemon without aggressive boot-time pruning.

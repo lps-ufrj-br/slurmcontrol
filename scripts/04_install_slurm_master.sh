@@ -135,4 +135,12 @@ elif [ -f "$SLURM_BUILD_DIR/sjstat" ]; then
     chmod +x /usr/bin/sjstat
 fi
 
+# 10. Install welcome MOTD banner
+if [ -f "$WORK_DIR/files/00-main-message" ]; then
+    echo "📋 Deploying welcome MOTD banner to /etc/update-motd.d/00-main-message..."
+    mkdir -p /etc/update-motd.d
+    cp "$WORK_DIR/files/00-main-message" /etc/update-motd.d/00-main-message
+    chmod +x /etc/update-motd.d/00-main-message
+fi
+
 echo "✅ SLURM Master Daemons (slurmctld & slurmdbd) configured successfully!"

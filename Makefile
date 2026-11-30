@@ -5,7 +5,7 @@
 
 SHELL := /bin/bash
 SCRIPTS_DIR := scripts
-TESTS_DIR := tests
+TESTS_DIR := testss
 CONFIG_ENV := config.env
 
 # ANSI Color Codes

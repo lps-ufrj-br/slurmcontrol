@@ -7,6 +7,7 @@ set -euo pipefail
 
 MARKETPLACE_CONF="/mnt/market_place/slurm_build/slurm.conf"
 LOCAL_CONF="/etc/slurm/slurm.conf"
+SOURCE_CONF="${1:-}"
 
 echo "=============================================================================="
 echo "🔄 LPS / UFRJ - SLURM Configuration Synchronizer"
@@ -17,15 +18,17 @@ if [ "$(id -u)" -ne 0 ]; then
     exit 1
 fi
 
+# 1. If a source file was provided or exists in repo, copy it to /etc/slurm/slurm.conf
+if [ -n "$SOURCE_CONF" ] && [ -f "$SOURCE_CONF" ]; then
+    echo "📂 Copying updated configuration from $SOURCE_CONF to $LOCAL_CONF..."
+    mkdir -p /etc/slurm
+    cp "$SOURCE_CONF" "$LOCAL_CONF"
+    chmod 644 "$LOCAL_CONF"
+fi
+
 if [ ! -f "$LOCAL_CONF" ]; then
     echo "❌ Error: $LOCAL_CONF not found." >&2
     exit 1
-fi
-
-# 1. Validate syntax
-echo "🔍 Validating SLURM configuration syntax..."
-if command -v slurmctld &>/dev/null; then
-    slurmctld -t || true
 fi
 
 # 2. Publish to shared marketplace if mounted

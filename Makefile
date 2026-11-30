@@ -130,8 +130,18 @@ build-slurm: check-root ## Build and package SLURM .deb into marketplace (e.g. m
 	@./$(SCRIPTS_DIR)/build_slurm_deb.sh $(or $(VERSION),$(DEFAULT_VERSION))
 
 reconfig: check-root ## Validate slurm.conf, publish to marketplace & reload live
+	@if [ -f files/slurm/slurm.conf ]; then \
+		echo "📂 Updating /etc/slurm/slurm.conf from repository files/slurm/slurm.conf..."; \
+		mkdir -p /etc/slurm; \
+		cp files/slurm/slurm.conf /etc/slurm/slurm.conf; \
+		chmod 644 /etc/slurm/slurm.conf; \
+	fi
+	@if [ -x files/tools/slurm-sync-config ]; then \
+		cp files/tools/slurm-sync-config /usr/local/sbin/slurm-sync-config; \
+		chmod 755 /usr/local/sbin/slurm-sync-config; \
+	fi
 	@if [ -x /usr/local/sbin/slurm-sync-config ]; then \
-		/usr/local/sbin/slurm-sync-config; \
+		/usr/local/sbin/slurm-sync-config files/slurm/slurm.conf; \
 	else \
 		scontrol reconfigure; \
 	fi

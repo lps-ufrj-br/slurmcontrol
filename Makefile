@@ -130,10 +130,13 @@ docker: check-root ## [Step 5] Install Docker CE & container runtime
 resolv: check-root ## Write persistent static /etc/resolv.conf without touching IP/hostname
 	@systemctl stop systemd-resolved systemd-networkd NetworkManager dhcpcd 2>/dev/null || true
 	@systemctl disable systemd-resolved systemd-networkd NetworkManager dhcpcd 2>/dev/null || true
+	@if [ -f /etc/dhcpcd.conf ] && ! grep -q "^nohook resolv.conf" /etc/dhcpcd.conf; then echo "nohook resolv.conf" >> /etc/dhcpcd.conf; fi
+	@chattr -i /etc/resolv.conf 2>/dev/null || true
 	@[ -L /etc/resolv.conf ] && rm -f /etc/resolv.conf || true
 	@printf "search lps.ufrj.br\nnameserver 146.164.147.2\nnameserver 8.8.8.8\nnameserver 1.1.1.1\n" > /etc/resolv.conf
 	@chmod 0644 /etc/resolv.conf
-	@echo "✅ Persistent /etc/resolv.conf configured."
+	@chattr +i /etc/resolv.conf 2>/dev/null || true
+	@echo "✅ Persistent /etc/resolv.conf configured and locked (chattr +i)."
 
 build-slurm: check-root ## Build and package SLURM .deb into marketplace (e.g. make build-slurm VERSION=24.11.1)
 	@./$(SCRIPTS_DIR)/build_slurm_deb.sh $(or $(VERSION),$(DEFAULT_VERSION))

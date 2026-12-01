@@ -68,6 +68,15 @@ iface $IFACE inet static
     dns-search $DOMAIN
 EOF
 
+# 5. Populate /etc/resolv.conf directly (ensures immediate DNS resolution)
+echo "🔍 Configuring /etc/resolv.conf..."
+cat <<EOF > /etc/resolv.conf
+search $DOMAIN
+nameserver 146.164.147.2
+nameserver 8.8.8.8
+nameserver 1.1.1.1
+EOF
+
 # 5. Sudoers NOPASSWD setup
 if id "$ADMIN_USER" &>/dev/null; then
     echo "🔑 Configuring passwordless sudo for user '$ADMIN_USER'..."

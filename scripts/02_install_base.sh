@@ -42,10 +42,18 @@ sysctl -p 2>/dev/null || true
 # 2. Package updates and essential utilities
 apt-get update -y
 apt-get install -y \
+    locales \
     nfs-common \
     htop screen tmux rsync curl wget vim git ufw \
-    python3 python3-pip python3-typer \
+    python3 python3-pip python3-typer python-is-python3 \
     debconf-utils
+
+# Configure and generate UTF-8 locales
+echo "🌐 Configuring system locales (en_US.UTF-8, pt_BR.UTF-8)..."
+sed -i 's/^# *\(en_US.UTF-8 UTF-8\)/\1/' /etc/locale.gen 2>/dev/null || true
+sed -i 's/^# *\(pt_BR.UTF-8 UTF-8\)/\1/' /etc/locale.gen 2>/dev/null || true
+locale-gen 2>/dev/null || true
+update-locale LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 2>/dev/null || true
 
 # 3. Resilient NFS Mount for /mnt/market_place in /etc/fstab
 echo "💾 Configuring NFS market_place mount with boot hang protection (_netdev,nofail)..."

@@ -68,14 +68,24 @@ iface $IFACE inet static
     dns-search $DOMAIN
 EOF
 
-# 5. Populate /etc/resolv.conf directly (ensures immediate DNS resolution)
-echo "🔍 Configuring /etc/resolv.conf..."
+# 5. Write persistent /etc/resolv.conf (break any tmpfs symlink & stop DHCP/resolved overwrites)
+echo "🔍 Writing persistent /etc/resolv.conf..."
+if [ ! -f /.dockerenv ]; then
+    systemctl stop systemd-resolved systemd-networkd NetworkManager dhcpcd 2>/dev/null || true
+    systemctl disable systemd-resolved systemd-networkd NetworkManager dhcpcd 2>/dev/null || true
+    dhclient -r "$IFACE" 2>/dev/null || true
+    killall dhclient dhcpcd 2>/dev/null || true
+fi
+if [ -L /etc/resolv.conf ]; then
+    rm -f /etc/resolv.conf
+fi
 cat <<EOF > /etc/resolv.conf
 search $DOMAIN
 nameserver 146.164.147.2
 nameserver 8.8.8.8
 nameserver 1.1.1.1
 EOF
+chmod 0644 /etc/resolv.conf
 
 # 5. Sudoers NOPASSWD setup
 if id "$ADMIN_USER" &>/dev/null; then

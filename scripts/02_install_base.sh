@@ -55,6 +55,14 @@ sed -i 's/^# *\(pt_BR.UTF-8 UTF-8\)/\1/' /etc/locale.gen 2>/dev/null || true
 locale-gen 2>/dev/null || true
 update-locale LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 2>/dev/null || true
 
+# Prevent macOS/remote SSH clients from pushing invalid LC_CTYPE=UTF-8 into Linux sessions
+if [ -f /etc/ssh/sshd_config ]; then
+    sed -i 's/^[[:space:]]*AcceptEnv/#AcceptEnv/' /etc/ssh/sshd_config
+    if [ ! -f /.dockerenv ]; then
+        systemctl reload ssh 2>/dev/null || systemctl reload sshd 2>/dev/null || true
+    fi
+fi
+
 # 3. Resilient NFS Mount for /mnt/market_place in /etc/fstab
 echo "💾 Configuring NFS market_place mount with boot hang protection (_netdev,nofail)..."
 mkdir -p /mnt/market_place
@@ -92,6 +100,7 @@ if [ -f "$WORK_DIR/files/nslcd.conf" ]; then
     cp "$WORK_DIR/files/nslcd.conf" /etc/nslcd.conf
     sed -i "s|ldap://auth-server.lps.ufrj.br|$LDAP_SERVER|g" /etc/nslcd.conf
     sed -i "s|dc=lps,dc=ufrj,dc=br|$LDAP_BASE_DN|g" /etc/nslcd.conf
+    chown root:nslcd /etc/nslcd.conf 2>/dev/null || true
     chmod 640 /etc/nslcd.conf
 fi
 
@@ -101,7 +110,11 @@ if [ -f "$WORK_DIR/files/timesyncd.conf" ]; then
 fi
 
 # 8. Restart name resolution and system services
-systemctl restart nslcd || true
-systemctl restart systemd-timesyncd 2>/dev/null || true
+if [ ! -f /.dockerenv ]; then
+    systemctl enable nslcd 2>/dev/null || true
+    systemctl restart nslcd || true
+    systemctl enable systemd-timesyncd 2>/dev/null || true
+    systemctl restart systemd-timesyncd 2>/dev/null || true
+fi
 
 echo "✅ Base utilities, NFS market_place, and LDAP NSS configured successfully!"

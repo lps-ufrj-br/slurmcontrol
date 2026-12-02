@@ -1,0 +1,573 @@
+#!/usr/bin/env python3
+"""
+slurm-ctl: Unified SLURM Controller Administration CLI (LPS / UFRJ)
+Consolidates node management (undrain/drain/nodes), reservations (create/list/delete),
+job queue inspection, daemon/partition status, and slurm.conf synchronization.
+Built with Python stdlib + Typer + Rich (no extra pip dependencies).
+"""
+
+import csv
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+import typer
+from rich.console import Console
+from rich.table import Table
+
+app = typer.Typer(
+    name="slurm-ctl",
+    help="Unified SLURM Controller CLI (status, nodes, undrain, drain, jobs, reserve, sync-config, reconfig).",
+    context_settings={"help_option_names": ["-h", "--help"]},
+    no_args_is_help=True,
+    add_completion=False,
+)
+reserve_app = typer.Typer(
+    name="reserve",
+    help="Create, list, or delete SLURM compute reservations.",
+    context_settings={"help_option_names": ["-h", "--help"]},
+    no_args_is_help=True,
+)
+app.add_typer(reserve_app, name="reserve")
+
+console = Console()
+err_console = Console(stderr=True)
+
+LOCAL_CONF = Path("/etc/slurm/slurm.conf")
+MARKETPLACE_DIR = Path("/mnt/market_place/slurm_build")
+MARKETPLACE_CONF = MARKETPLACE_DIR / "slurm.conf"
+DAEMONS = ["munge", "mariadb", "slurmdbd", "slurmctld"]
+
+
+@dataclass
+class PartitionInfo:
+    partition: str
+    avail: str
+    timelimit: str
+    nodes: str
+    state: str
+    nodelist: str
+
+
+@dataclass
+class NodeInfo:
+    node: str
+    partition: str
+    state: str
+    cpus: str
+    memory_mb: str
+    gres: str
+    reason: str
+
+
+@dataclass
+class JobInfo:
+    job_id: str
+    partition: str
+    name: str
+    user: str
+    state: str
+    elapsed: str
+    nodes: str
+    nodelist_or_reason: str
+
+
+@dataclass
+class ReservationInfo:
+    name: str
+    state: str = ""
+    start_time: str = ""
+    end_time: str = ""
+    duration: str = ""
+    nodes: str = ""
+    users: str = ""
+    flags: str = ""
+    raw: Dict[str, str] = field(default_factory=dict)
+
+
+def require_root() -> None:
+    if os.geteuid() != 0:
+        err_console.print("[bold red]Error:[/bold red] This command must be executed as root (or via sudo).")
+        raise typer.Exit(code=1)
+
+
+def run_cmd(cmd: List[str], check: bool = True) -> subprocess.CompletedProcess:
+    if not shutil.which(cmd[0]):
+        err_console.print(f"[bold red]Error:[/bold red] Required command '{cmd[0]}' not found in PATH.")
+        raise typer.Exit(code=1)
+    res = subprocess.run(cmd, capture_output=True, text=True)
+    if check and res.returncode != 0:
+        detail = res.stderr.strip() or res.stdout.strip() or f"exit code {res.returncode}"
+        err_console.print(f"[bold red]Error running {' '.join(cmd)}:[/bold red] {detail}")
+        raise typer.Exit(code=res.returncode or 1)
+    return res
+
+
+def style_node_state(state: str) -> str:
+    upper = state.upper()
+    if any(k in upper for k in ("DOWN", "FAIL", "INVAL")):
+        return f"[bold red]{state}[/bold red]"
+    if any(k in upper for k in ("DRAIN", "MAINT", "RESV")):
+        return f"[bold yellow]{state}[/bold yellow]"
+    if "IDLE" in upper:
+        return f"[bold green]{state}[/bold green]"
+    if any(k in upper for k in ("ALLOC", "MIX", "COMP")):
+        return f"[bold cyan]{state}[/bold cyan]"
+    return state
+
+
+def style_job_state(state: str) -> str:
+    upper = state.upper()
+    if upper == "RUNNING":
+        return f"[bold green]{state}[/bold green]"
+    if upper == "PENDING":
+        return f"[bold yellow]{state}[/bold yellow]"
+    if upper in ("FAILED", "TIMEOUT", "CANCELLED", "NODE_FAIL"):
+        return f"[bold red]{state}[/bold red]"
+    return f"[cyan]{state}[/cyan]"
+
+
+def parse_sinfo_partitions(stdout: str) -> List[PartitionInfo]:
+    rows: List[PartitionInfo] = []
+    for raw in stdout.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        parts = [p.strip() for p in line.split("|")]
+        if len(parts) >= 6:
+            rows.append(
+                PartitionInfo(
+                    partition=parts[0],
+                    avail=parts[1],
+                    timelimit=parts[2],
+                    nodes=parts[3],
+                    state=parts[4],
+                    nodelist=parts[5],
+                )
+            )
+    return rows
+
+
+def parse_sinfo_nodes(stdout: str) -> List[NodeInfo]:
+    rows: List[NodeInfo] = []
+    for raw in stdout.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        parts = [p.strip() for p in line.split("|")]
+        if len(parts) >= 7:
+            rows.append(
+                NodeInfo(
+                    node=parts[0],
+                    partition=parts[1],
+                    state=parts[2],
+                    cpus=parts[3],
+                    memory_mb=parts[4],
+                    gres=parts[5],
+                    reason=parts[6],
+                )
+            )
+    return rows
+
+
+def parse_squeue_jobs(stdout: str) -> List[JobInfo]:
+    rows: List[JobInfo] = []
+    for raw in stdout.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        parts = [p.strip() for p in line.split("|")]
+        if len(parts) >= 8:
+            rows.append(
+                JobInfo(
+                    job_id=parts[0],
+                    partition=parts[1],
+                    name=parts[2],
+                    user=parts[3],
+                    state=parts[4],
+                    elapsed=parts[5],
+                    nodes=parts[6],
+                    nodelist_or_reason=parts[7],
+                )
+            )
+    return rows
+
+
+def parse_reservations(stdout: str) -> List[ReservationInfo]:
+    if not stdout.strip() or "No reservations in the system" in stdout:
+        return []
+    blocks = re.split(r"\n\s*\n", stdout.strip())
+    reservations: List[ReservationInfo] = []
+    for block in blocks:
+        kv: Dict[str, str] = {}
+        for token in block.split():
+            if "=" in token:
+                k, v = token.split("=", 1)
+                kv[k.strip()] = v.strip()
+        name = kv.get("ReservationName")
+        if not name:
+            continue
+        reservations.append(
+            ReservationInfo(
+                name=name,
+                state=kv.get("State", ""),
+                start_time=kv.get("StartTime", ""),
+                end_time=kv.get("EndTime", ""),
+                duration=kv.get("Duration", ""),
+                nodes=kv.get("Nodes", ""),
+                users=kv.get("Users", ""),
+                flags=kv.get("Flags", ""),
+                raw=kv,
+            )
+        )
+    return reservations
+
+
+def emit_structured(
+    rows: List[Any],
+    csv_columns: List[str],
+    as_json: bool,
+    as_csv: bool,
+    output: Optional[Path],
+) -> bool:
+    """Handle --json / --csv / -o export. Returns True if handled."""
+    if as_json and as_csv:
+        err_console.print("[bold red]Error:[/bold red] Cannot combine --json and --csv.")
+        raise typer.Exit(code=1)
+
+    if output is not None and not as_json and not as_csv:
+        if output.suffix.lower() == ".csv":
+            as_csv = True
+        else:
+            as_json = True
+
+    if not as_json and not as_csv:
+        return False
+
+    dicts = [asdict(r) for r in rows]
+    if as_csv:
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow(csv_columns)
+        for d in dicts:
+            writer.writerow([d.get(col, "") for col in csv_columns])
+        rendered = buf.getvalue()
+        if output is not None:
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_text(rendered, encoding="utf-8")
+            console.print(f"[bold green]✔[/bold green] Saved {len(dicts)} row(s) as CSV to [cyan]{output}[/cyan]")
+        else:
+            print(rendered, end="")
+        return True
+
+    rendered_json = json.dumps(dicts, indent=2)
+    if output is not None:
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(rendered_json + "\n", encoding="utf-8")
+        console.print(f"[bold green]✔[/bold green] Saved {len(dicts)} row(s) as JSON to [cyan]{output}[/cyan]")
+    else:
+        print(rendered_json)
+    return True
+
+
+@app.command("status")
+def cluster_status(
+    as_json: bool = typer.Option(False, "--json", help="Output daemon and partition status as JSON"),
+) -> None:
+    """Display SLURM daemon health and partition summary tables."""
+    daemon_states: Dict[str, str] = {}
+    for svc in DAEMONS:
+        if shutil.which("systemctl"):
+            res = subprocess.run(["systemctl", "is-active", svc], capture_output=True, text=True)
+            daemon_states[svc] = res.stdout.strip() or "inactive"
+        else:
+            daemon_states[svc] = "unknown"
+
+    partitions: List[PartitionInfo] = []
+    if shutil.which("sinfo"):
+        sinfo_res = subprocess.run(
+            ["sinfo", "-h", "-o", "%P|%a|%l|%D|%t|%N"],
+            capture_output=True,
+            text=True,
+        )
+        if sinfo_res.returncode == 0:
+            partitions = parse_sinfo_partitions(sinfo_res.stdout)
+
+    if as_json:
+        print(
+            json.dumps(
+                {
+                    "daemons": daemon_states,
+                    "partitions": [asdict(p) for p in partitions],
+                },
+                indent=2,
+            )
+        )
+        return
+
+    t_svc = Table(title="SLURM Controller Services", show_lines=False)
+    t_svc.add_column("Daemon", style="cyan bold")
+    t_svc.add_column("State", style="bold")
+    for svc, st in daemon_states.items():
+        styled = f"[bold green]{st}[/bold green]" if st == "active" else f"[bold red]{st}[/bold red]"
+        t_svc.add_row(svc, styled)
+    console.print(t_svc)
+
+    if partitions:
+        t_part = Table(title="SLURM Partitions Overview", show_lines=False)
+        t_part.add_column("Partition", style="cyan bold")
+        t_part.add_column("Avail", style="green")
+        t_part.add_column("TimeLimit", style="white")
+        t_part.add_column("Nodes", justify="right", style="yellow")
+        t_part.add_column("State", style="bold")
+        t_part.add_column("NodeList", style="white")
+        for p in partitions:
+            t_part.add_row(p.partition, p.avail, p.timelimit, p.nodes, style_node_state(p.state), p.nodelist)
+        console.print(t_part)
+    else:
+        console.print("[yellow]No partition info returned (slurmctld may be offline).[/yellow]")
+
+
+@app.command("nodes")
+def list_nodes(
+    partition: Optional[str] = typer.Option(None, "-p", "--partition", help="Filter by partition name"),
+    state: Optional[str] = typer.Option(None, "-s", "--state", help="Filter by node state substring (e.g., drain, idle, down)"),
+    as_json: bool = typer.Option(False, "--json", help="Output nodes as JSON"),
+    as_csv: bool = typer.Option(False, "--csv", help="Output nodes as CSV"),
+    output: Optional[Path] = typer.Option(None, "-o", "--output", help="Save JSON or CSV output to file"),
+) -> None:
+    """List all compute nodes with CPU, RAM, GRES (GPUs), state, and reason."""
+    cmd = ["sinfo", "-N", "-h", "-o", "%N|%P|%t|%c|%m|%G|%E"]
+    if partition:
+        cmd.extend(["-p", partition])
+    res = run_cmd(cmd)
+    nodes = parse_sinfo_nodes(res.stdout)
+
+    if state:
+        want = state.strip().lower()
+        nodes = [n for n in nodes if want in n.state.lower()]
+
+    if emit_structured(
+        nodes,
+        ["node", "partition", "state", "cpus", "memory_mb", "gres", "reason"],
+        as_json=as_json,
+        as_csv=as_csv,
+        output=output,
+    ):
+        return
+
+    if not nodes:
+        console.print("[yellow]No matching SLURM nodes found.[/yellow]")
+        return
+
+    table = Table(title="SLURM Compute Nodes", show_lines=False)
+    table.add_column("Node", style="cyan bold", no_wrap=True)
+    table.add_column("Partition", style="magenta")
+    table.add_column("State", style="bold", no_wrap=True)
+    table.add_column("CPUs", justify="right", style="white")
+    table.add_column("RAM (MB)", justify="right", style="white")
+    table.add_column("GRES (GPUs)", style="yellow")
+    table.add_column("Reason", style="dim")
+
+    for n in nodes:
+        table.add_row(n.node, n.partition, style_node_state(n.state), n.cpus, n.memory_mb, n.gres, n.reason)
+    console.print(table)
+    console.print(f"[dim]Total: {len(nodes)} node entry(ies)[/dim]")
+
+
+@app.command("jobs")
+def list_jobs(
+    user: Optional[str] = typer.Option(None, "-u", "--user", help="Filter jobs by username"),
+    partition: Optional[str] = typer.Option(None, "-p", "--partition", help="Filter jobs by partition"),
+    state: Optional[str] = typer.Option(None, "-t", "--state", help="Filter jobs by state (e.g., RUNNING, PENDING)"),
+    as_json: bool = typer.Option(False, "--json", help="Output jobs as JSON"),
+    as_csv: bool = typer.Option(False, "--csv", help="Output jobs as CSV"),
+    output: Optional[Path] = typer.Option(None, "-o", "--output", help="Save JSON or CSV output to file"),
+) -> None:
+    """Display active and pending SLURM jobs in a Rich table."""
+    cmd = ["squeue", "-h", "-o", "%i|%P|%j|%u|%T|%M|%D|%R"]
+    if user:
+        cmd.extend(["-u", user])
+    if partition:
+        cmd.extend(["-p", partition])
+    if state:
+        cmd.extend(["-t", state])
+
+    res = run_cmd(cmd)
+    jobs = parse_squeue_jobs(res.stdout)
+
+    if emit_structured(
+        jobs,
+        ["job_id", "partition", "name", "user", "state", "elapsed", "nodes", "nodelist_or_reason"],
+        as_json=as_json,
+        as_csv=as_csv,
+        output=output,
+    ):
+        return
+
+    if not jobs:
+        console.print("[green]Job queue is currently empty.[/green]")
+        return
+
+    table = Table(title="SLURM Job Queue", show_lines=False)
+    table.add_column("JobID", style="cyan bold", justify="right")
+    table.add_column("Partition", style="magenta")
+    table.add_column("Name", style="white")
+    table.add_column("User", style="yellow")
+    table.add_column("State", style="bold")
+    table.add_column("Time", style="white")
+    table.add_column("Nodes", justify="right")
+    table.add_column("NodeList / Reason", style="dim")
+
+    for j in jobs:
+        table.add_row(j.job_id, j.partition, j.name, j.user, style_job_state(j.state), j.elapsed, j.nodes, j.nodelist_or_reason)
+    console.print(table)
+    console.print(f"[dim]Total: {len(jobs)} job(s)[/dim]")
+
+
+@app.command("undrain")
+def undrain_nodes(
+    nodes: str = typer.Argument(..., help="Node name or expression (e.g., caloba15 or caloba[10-21])"),
+    reason: str = typer.Option("Resumed by administrator via slurm-ctl", "-r", "--reason", help="Reason for resuming"),
+) -> None:
+    """Resume/undrain SLURM nodes in DRAIN, DOWN, or INVAL state."""
+    require_root()
+    cmd = ["scontrol", "update", f"NodeName={nodes}", "State=RESUME", f"Reason={reason}"]
+    run_cmd(cmd)
+    console.print(f"[bold green]✔[/bold green] Nodes [cyan]{nodes}[/cyan] set to [bold green]RESUME[/bold green].")
+
+
+@app.command("drain")
+def drain_nodes(
+    nodes: str = typer.Argument(..., help="Node name or expression (e.g., caloba15 or caloba[60-63])"),
+    reason: str = typer.Option("Maintenance via slurm-ctl", "-r", "--reason", help="Drain reason message"),
+) -> None:
+    """Place SLURM nodes in DRAIN state for maintenance (finishes running jobs without accepting new ones)."""
+    require_root()
+    cmd = ["scontrol", "update", f"NodeName={nodes}", "State=DRAIN", f"Reason={reason}"]
+    run_cmd(cmd)
+    console.print(f"[bold yellow]⚠[/bold yellow] Nodes [cyan]{nodes}[/cyan] set to [bold yellow]DRAIN[/bold yellow] ({reason}).")
+
+
+@app.command("sync-config")
+def sync_config(
+    source_conf: Optional[Path] = typer.Argument(None, help="Optional source slurm.conf to copy into /etc/slurm/slurm.conf"),
+    reconfig: bool = typer.Option(True, "--reconfig/--no-reconfig", help="Broadcast live `scontrol reconfigure` after publishing"),
+) -> None:
+    """Validate/copy slurm.conf, publish to /mnt/market_place/slurm_build, and live-reconfigure cluster."""
+    require_root()
+    if source_conf is not None:
+        if not source_conf.is_file():
+            err_console.print(f"[bold red]Error:[/bold red] Source file not found: {source_conf}")
+            raise typer.Exit(code=1)
+        LOCAL_CONF.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source_conf, LOCAL_CONF)
+        os.chmod(LOCAL_CONF, 0o644)
+        console.print(f"[bold blue]📂[/bold blue] Copied [cyan]{source_conf}[/cyan] -> [cyan]{LOCAL_CONF}[/cyan]")
+
+    if not LOCAL_CONF.is_file():
+        err_console.print(f"[bold red]Error:[/bold red] {LOCAL_CONF} not found.")
+        raise typer.Exit(code=1)
+
+    if MARKETPLACE_DIR.is_dir():
+        shutil.copy2(LOCAL_CONF, MARKETPLACE_CONF)
+        os.chmod(MARKETPLACE_CONF, 0o644)
+        console.print(f"[bold green]💾[/bold green] Published config -> [cyan]{MARKETPLACE_CONF}[/cyan]")
+    else:
+        console.print(f"[yellow]Notice:[/yellow] Marketplace directory {MARKETPLACE_DIR} is not mounted; skipped publish.")
+
+    if reconfig:
+        run_cmd(["scontrol", "reconfigure"])
+        console.print("[bold green]✔[/bold green] Cluster reconfigured live via [cyan]scontrol reconfigure[/cyan]!")
+
+
+@app.command("reconfig")
+def reconfig_cluster() -> None:
+    """Broadcast live SLURM reconfiguration (`scontrol reconfigure`)."""
+    require_root()
+    run_cmd(["scontrol", "reconfigure"])
+    console.print("[bold green]✔[/bold green] Live reconfiguration broadcast completed.")
+
+
+@reserve_app.command("list")
+def reserve_list(
+    as_json: bool = typer.Option(False, "--json", help="Output reservations as JSON"),
+    as_csv: bool = typer.Option(False, "--csv", help="Output reservations as CSV"),
+    output: Optional[Path] = typer.Option(None, "-o", "--output", help="Save JSON or CSV output to file"),
+) -> None:
+    """List all active and scheduled SLURM reservations in a Rich table."""
+    res = run_cmd(["scontrol", "show", "reservation"])
+    reservations = parse_reservations(res.stdout)
+
+    if emit_structured(
+        reservations,
+        ["name", "state", "start_time", "end_time", "duration", "nodes", "users", "flags"],
+        as_json=as_json,
+        as_csv=as_csv,
+        output=output,
+    ):
+        return
+
+    if not reservations:
+        console.print("[yellow]No active or scheduled SLURM reservations.[/yellow]")
+        return
+
+    table = Table(title="SLURM Resource Reservations", show_lines=False)
+    table.add_column("Name", style="cyan bold", no_wrap=True)
+    table.add_column("State", style="bold")
+    table.add_column("Start", style="white")
+    table.add_column("End", style="white")
+    table.add_column("Duration", style="yellow")
+    table.add_column("Nodes", style="magenta")
+    table.add_column("Users", style="green")
+    table.add_column("Flags", style="dim")
+
+    for r in reservations:
+        st_styled = f"[bold green]{r.state}[/bold green]" if r.state.upper() == "ACTIVE" else f"[yellow]{r.state}[/yellow]"
+        table.add_row(r.name, st_styled, r.start_time, r.end_time, r.duration, r.nodes, r.users, r.flags or "-")
+    console.print(table)
+
+
+@reserve_app.command("create")
+def reserve_create(
+    name: str = typer.Option(..., "-n", "--name", help="Unique reservation name"),
+    nodes: str = typer.Option(..., "--nodes", help="Nodes to reserve (e.g., caloba[60-63])"),
+    users: str = typer.Option(..., "-u", "--users", help="Comma-separated username list"),
+    duration: str = typer.Option("04:00:00", "-d", "--duration", help="Duration (e.g., 02:00:00 or 1-00:00:00)"),
+    start: str = typer.Option("now", "-s", "--start", help="Start time (e.g., now, 2026-12-02T10:00:00)"),
+    flags: str = typer.Option("", "-f", "--flags", help="Optional flags (e.g., IGNORE_JOBS)"),
+) -> None:
+    """Create a new SLURM compute reservation."""
+    require_root()
+    cmd = [
+        "scontrol", "create", "reservation",
+        f"ReservationName={name}",
+        f"StartTime={start}",
+        f"Duration={duration}",
+        f"Nodes={nodes}",
+        f"Users={users}",
+    ]
+    if flags:
+        cmd.append(f"Flags={flags}")
+    run_cmd(cmd)
+    console.print(f"[bold green]✔[/bold green] Reservation [cyan]{name}[/cyan] created ({nodes} for {users}, duration {duration}).")
+
+
+@reserve_app.command("delete")
+def reserve_delete(
+    name: str = typer.Option(..., "-n", "--name", help="Reservation name to delete"),
+) -> None:
+    """Delete an existing SLURM compute reservation."""
+    require_root()
+    run_cmd(["scontrol", "delete", f"ReservationName={name}"])
+    console.print(f"[bold green]✔[/bold green] Reservation [cyan]{name}[/cyan] deleted.")
+
+
+if __name__ == "__main__":
+    app()

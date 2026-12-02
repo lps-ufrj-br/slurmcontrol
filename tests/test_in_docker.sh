@@ -116,8 +116,8 @@ run_step_04() {
     echo -e "\n${C_BOLD}------------------------------------------------------------------------------${C_RESET}"
     echo -e "${C_BOLD}🧪 Testing Step 04: SLURM Master Daemons & Tools${C_RESET}"
     echo -e "${C_BOLD}------------------------------------------------------------------------------${C_RESET}"
-    if ./scripts/04_install_slurm_master.sh; then
-        if [ -f /etc/slurm/slurm.conf ] && [ -x /usr/local/sbin/undrain-node ] && [ -x /usr/local/sbin/slurm-sync-config ]; then
+    if ./scripts/04_install_slurm_master.sh && ./scripts/06_setup_tools.sh; then
+        if [ -f /etc/slurm/slurm.conf ] && [ -x /usr/local/sbin/slurm-ctl ]; then
             TEST_RESULTS+=("${C_GREEN}[✓] Step 04: SLURM Master & Management Tools ........... PASSED${C_RESET}")
             return 0
         fi

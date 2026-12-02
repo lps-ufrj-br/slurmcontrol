@@ -101,16 +101,10 @@ if command -v ufw &>/dev/null; then
     ufw allow 6819/tcp comment "SLURM slurmdbd" || true
 fi
 
-# 7. Deploy administrative tools to /usr/local/sbin
-echo "🚀 Deploying cluster management tools (undrain-node, slurm-reserve, slurm-sync-config)..."
-mkdir -p /usr/local/sbin
-for tool in undrain-node slurm-reserve slurm-sync-config; do
-    if [ -f "$WORK_DIR/files/tools/$tool" ]; then
-        cp "$WORK_DIR/files/tools/$tool" "/usr/local/sbin/$tool"
-        chmod 0755 "/usr/local/sbin/$tool"
-        chown root:root "/usr/local/sbin/$tool"
-    fi
-done
+# 7. Deploy administrative tools via 06_setup_tools.sh
+if [ -x "$SCRIPT_DIR/06_setup_tools.sh" ]; then
+    "$SCRIPT_DIR/06_setup_tools.sh"
+fi
 
 # 8. Start services if not running in container
 if [ ! -f /.dockerenv ]; then

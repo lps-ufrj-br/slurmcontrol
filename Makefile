@@ -5,7 +5,7 @@
 
 SHELL := /bin/bash
 SCRIPTS_DIR := scripts
-TESTS_DIR := testss
+TESTS_DIR := tests
 CONFIG_ENV := config.env
 
 # ANSI Color Codes
@@ -36,7 +36,8 @@ help: ## Display this help menu with instructions and available targets
 	@echo "🛠️  LPS SLURM Controller (Master Node) - Debian 13 Installation & Setup"
 	@echo "=============================================================================="
 	@echo "🚀 Main Operations:"
-	@printf "  $(C_CYAN)%-20s$(C_RESET) %s\n" "install" "Interactive automated installation (steps 1 through 5)"
+	@printf "  $(C_CYAN)%-20s$(C_RESET) %s\n" "install" "Interactive automated installation (steps 1 through 6)"
+	@printf "  $(C_CYAN)%-20s$(C_RESET) %s\n" "setup-tools" "Install/update all CLI tools from files/tools/ to /usr/local/sbin"
 	@printf "  $(C_CYAN)%-20s$(C_RESET) %s\n" "reboot" "Reboot machine to apply kernel and system service updates"
 	@echo ""
 	@echo "📋 Step-by-Step Installation:"
@@ -45,13 +46,14 @@ help: ## Display this help menu with instructions and available targets
 	@printf "  $(C_GREEN)%-20s$(C_RESET) %s\n" "[Step 3] db" "Install MariaDB & configure slurm_acct_db database"
 	@printf "  $(C_GREEN)%-20s$(C_RESET) %s\n" "[Step 4] master" "Install munge master, slurmctld, slurmdbd & sync to marketplace"
 	@printf "  $(C_GREEN)%-20s$(C_RESET) %s\n" "[Step 5] docker" "Install Docker CE & container runtime"
+	@printf "  $(C_GREEN)%-20s$(C_RESET) %s\n" "[Step 6] setup-tools" "Deploy/update unified slurm-ctl CLI tool to /usr/local/sbin"
 	@echo ""
 	@echo "🔧 Cluster Operations & Utilities:"
 	@printf "  $(C_BLUE)%-20s$(C_RESET) %s\n" "resolv" "Write persistent static /etc/resolv.conf without touching IP/hostname"
-	@printf "  $(C_BLUE)%-20s$(C_RESET) %s\n" "reconfig" "Broadcast live cluster reconfiguration (scontrol reconfigure)"
+	@printf "  $(C_BLUE)%-20s$(C_RESET) %s\n" "reconfig" "Publish slurm.conf to marketplace & live-reload via slurm-ctl"
 	@printf "  $(C_BLUE)%-20s$(C_RESET) %s\n" "build-slurm" "Compile SLURM source & generate .deb package in marketplace"
 	@printf "  $(C_BLUE)%-20s$(C_RESET) %s\n" "undrain" "Resume drained/down nodes (e.g. make undrain NODES=caloba15)"
-	@printf "  $(C_BLUE)%-20s$(C_RESET) %s\n" "reserve" "Create a SLURM reservation (interactive or via slurm-reserve)"
+	@printf "  $(C_BLUE)%-20s$(C_RESET) %s\n" "reserve" "List active SLURM reservations via slurm-ctl"
 	@printf "  $(C_BLUE)%-20s$(C_RESET) %s\n" "status" "Display active cluster partitions and running daemons"
 	@echo ""
 	@echo "🧪 Docker Validation (Debian 13 amd64):"
@@ -94,6 +96,7 @@ install: check-root ## Run the complete setup sequentially (Steps 1 to 5)
 	@./$(SCRIPTS_DIR)/03_install_database.sh
 	@./$(SCRIPTS_DIR)/04_install_slurm_master.sh
 	@./$(SCRIPTS_DIR)/05_install_docker.sh
+	@./$(SCRIPTS_DIR)/06_setup_tools.sh
 	@echo ""
 	@echo "=============================================================================="
 	@echo "🎉 SLURM Controller installation complete! Please reboot (sudo make reboot)."
@@ -126,7 +129,10 @@ docker: check-root ## [Step 5] Install Docker CE & container runtime
 # ------------------------------------------------------------------------------
 # Cluster Operations:
 # ------------------------------------------------------------------------------
-.PHONY: resolv reconfig undrain reserve status build-slurm reboot
+.PHONY: setup-tools resolv reconfig undrain reserve status build-slurm reboot
+setup-tools: check-root ## [Step 6] Deploy/update all CLI tools from files/tools/ to /usr/local/sbin
+	@./$(SCRIPTS_DIR)/06_setup_tools.sh
+
 resolv: check-root ## Write persistent static /etc/resolv.conf without touching IP/hostname
 	@systemctl stop systemd-resolved systemd-networkd NetworkManager dhcpcd 2>/dev/null || true
 	@systemctl disable systemd-resolved systemd-networkd NetworkManager dhcpcd 2>/dev/null || true
@@ -142,20 +148,10 @@ build-slurm: check-root ## Build and package SLURM .deb into marketplace (e.g. m
 	@./$(SCRIPTS_DIR)/build_slurm_deb.sh $(or $(VERSION),$(DEFAULT_VERSION))
 
 reconfig: check-root ## Validate slurm.conf, publish to marketplace & reload live
-	@if [ -f files/slurm/slurm.conf ]; then \
-		echo "📂 Updating /etc/slurm/slurm.conf from repository files/slurm/slurm.conf..."; \
-		mkdir -p /etc/slurm; \
-		cp files/slurm/slurm.conf /etc/slurm/slurm.conf; \
-		chmod 644 /etc/slurm/slurm.conf; \
-	fi
-	@if [ -x files/tools/slurm-sync-config ]; then \
-		cp files/tools/slurm-sync-config /usr/local/sbin/slurm-sync-config; \
-		chmod 755 /usr/local/sbin/slurm-sync-config; \
-	fi
-	@if [ -x /usr/local/sbin/slurm-sync-config ]; then \
-		/usr/local/sbin/slurm-sync-config files/slurm/slurm.conf; \
+	@if [ -x /usr/local/sbin/slurm-ctl ]; then \
+		/usr/local/sbin/slurm-ctl sync-config $(if $(wildcard files/slurm/slurm.conf),files/slurm/slurm.conf,); \
 	else \
-		scontrol reconfigure; \
+		python3 files/tools/slurm-ctl sync-config $(if $(wildcard files/slurm/slurm.conf),files/slurm/slurm.conf,); \
 	fi
 
 undrain: check-root ## Resume drained/down node(s) (e.g. make undrain NODES=caloba15)
@@ -163,21 +159,25 @@ undrain: check-root ## Resume drained/down node(s) (e.g. make undrain NODES=calo
 		echo "Usage: sudo make undrain NODES=<nodename>"; \
 		exit 1; \
 	fi
-	@if [ -x /usr/local/sbin/undrain-node ]; then \
-		/usr/local/sbin/undrain-node $(NODES); \
+	@if [ -x /usr/local/sbin/slurm-ctl ]; then \
+		/usr/local/sbin/slurm-ctl undrain $(NODES); \
 	else \
-		scontrol update nodename=$(NODES) state=RESUME; \
+		python3 files/tools/slurm-ctl undrain $(NODES); \
 	fi
 
-reserve: check-root ## Interactive SLURM reservation manager
-	@/usr/local/sbin/slurm-reserve list
+reserve: check-root ## List active SLURM reservations via slurm-ctl
+	@if [ -x /usr/local/sbin/slurm-ctl ]; then \
+		/usr/local/sbin/slurm-ctl reserve list; \
+	else \
+		python3 files/tools/slurm-ctl reserve list; \
+	fi
 
 status: ## Check SLURM daemon status and partition overview
-	@echo "--- Partitions ---"
-	@sinfo 2>/dev/null || echo "SLURM controller daemon is offline."
-	@echo ""
-	@echo "--- Daemons ---"
-	@systemctl is-active munge slurmdbd slurmctld mariadb 2>/dev/null || true
+	@if [ -x /usr/local/sbin/slurm-ctl ]; then \
+		/usr/local/sbin/slurm-ctl status; \
+	else \
+		python3 files/tools/slurm-ctl status; \
+	fi
 
 reboot: check-root ## Reboot the node to apply updates
 	@echo "🔄 Rebooting machine..."

@@ -45,7 +45,7 @@ apt-get install -y \
     locales \
     nfs-common \
     htop screen tmux rsync curl wget vim git ufw \
-    python3 python3-pip python3-typer python-is-python3 \
+    python3 python3-pip python3-typer python3-rich python-is-python3 \
     debconf-utils
 
 # Configure and generate UTF-8 locales

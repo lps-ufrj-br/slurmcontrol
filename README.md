@@ -26,13 +26,12 @@ slurmcontrol/
 │   ├── 03_install_database.sh      # MariaDB server, InnoDB tuning & slurm_acct_db setup
 │   ├── 04_install_slurm_master.sh  # Munge master, slurmctld, slurmdbd & sync to marketplace
 │   ├── 05_install_docker.sh        # Docker CE, compose plugin & maintenance automation
+│   ├── 06_setup_tools.sh           # Deploy/update unified slurm-ctl CLI to /usr/local/sbin
 │   └── build_slurm_deb.sh          # Official SLURM compiler & Debian package generator (fpm)
 ├── files/
 │   ├── 00-main-message             # MOTD login banner for the SLURM Controller
 │   ├── tools/
-│   │   ├── undrain-node            # Admin CLI to resume DRAIN/DOWN nodes
-│   │   ├── slurm-reserve           # Admin CLI to manage compute reservations
-│   │   └── slurm-sync-config       # CLI to validate, publish & live-reload slurm.conf
+│   │   └── slurm-ctl               # Unified Admin CLI (status, nodes, drain/undrain, jobs, reserve, sync-config)
 │   ├── slurm/
 │   │   ├── slurm.conf              # Master cluster configuration file
 │   │   ├── slurmdbd.conf           # Accounting daemon database configuration
@@ -103,36 +102,36 @@ SLURM_VERSION="24.11.1"
 
 ---
 
-## 🔧 Administrative Cluster Tools (`files/tools/`)
+## 🔧 Unified Administrative CLI (`slurm-ctl`)
 
-All utilities are installed in `/usr/local/sbin/` and can be run directly from the terminal:
+All controller administration operations are unified under `/usr/local/sbin/slurm-ctl` (deployed via `sudo make setup-tools`, using Python stdlib + `typer` + `rich` tables):
 
-### 1. `undrain-node` (Resume Compute Workers):
-Quickly bring nodes back to service after transient errors or reboots:
 ```bash
-sudo undrain-node caloba15
-sudo undrain-node "caloba[10-21]" --reason "Memory checks cleared"
-```
+# Overview of SLURM daemons & partitions
+slurm-ctl status
 
-### 2. `slurm-reserve` (Resource Reservations):
-Reserve specific compute nodes for classes, thesis defenses, or dedicated benchmarks:
-```bash
-# Create a 4-hour GPU reservation:
-sudo slurm-reserve create --name aula_deeplearning --nodes caloba[60-63] --users joao.pinto,aluno1 --duration 04:00:00
+# Inspect compute nodes (filter by state/partition, export JSON or CSV)
+slurm-ctl nodes
+slurm-ctl nodes --state drain
+slurm-ctl nodes --csv -o nodes.csv
 
-# List active reservations:
-sudo slurm-reserve list
+# View job queue (filter by user/partition/state)
+slurm-ctl jobs
+slurm-ctl jobs --user joao.pinto
 
-# Delete a reservation:
-sudo slurm-reserve delete --name aula_deeplearning
-```
+# Resume (undrain) or drain compute workers
+sudo slurm-ctl undrain caloba15
+sudo slurm-ctl undrain "caloba[10-21]" --reason "Memory checks cleared"
+sudo slurm-ctl drain caloba60 --reason "GPU maintenance"
 
-### 3. `slurm-sync-config` (Zero-Downtime Cluster Reconfigure):
-Validates `/etc/slurm/slurm.conf`, publishes it to `/mnt/market_place/slurm_build/slurm.conf` (where workers and login nodes read it), and executes `scontrol reconfigure`:
-```bash
-sudo slurm-sync-config
-# Or via Makefile:
-sudo make reconfig
+# Manage resource reservations (create, list in Rich table / CSV / JSON, delete)
+sudo slurm-ctl reserve create --name aula_deeplearning --nodes "caloba[60-63]" --users joao.pinto,aluno1 --duration 04:00:00
+slurm-ctl reserve list
+sudo slurm-ctl reserve delete --name aula_deeplearning
+
+# Sync slurm.conf to /mnt/market_place/slurm_build and live-reconfigure cluster
+sudo slurm-ctl sync-config
+sudo slurm-ctl sync-config files/slurm/slurm.conf
 ```
 
 ---
@@ -159,7 +158,7 @@ For administrators performing the installation manually, this section documents 
 - Generates master `munge.key` (mode `0400`, owner `munge:munge`) and publishes a copy to `/mnt/market_place/slurm_build/munge.key`.
 - Installs SLURM controller packages (`slurmctld`, `slurmdbd`, `slurm-client`).
 - Deploys `slurm.conf` and `slurmdbd.conf`, starts `slurmdbd` first, then starts `slurmctld`.
-- Deploys cluster management tools (`undrain-node`, `slurm-reserve`, `slurm-sync-config`) into `/usr/local/sbin/`.
+- Deploys unified cluster management CLI (`slurm-ctl`) into `/usr/local/sbin/` (via Step 6 `make setup-tools`).
 - Initializes default cluster and account in the accounting database (`sacctmgr add cluster caloba`).
 
 ### Step 5: Docker CE & Container Runtime

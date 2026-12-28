@@ -37,6 +37,7 @@ help: ## Display this help menu with instructions and available targets
 	@echo "=============================================================================="
 	@echo "🚀 Main Operations:"
 	@printf "  $(C_CYAN)%-20s$(C_RESET) %s\n" "install" "Interactive automated installation (steps 1 through 6)"
+	@printf "  $(C_CYAN)%-20s$(C_RESET) %s\n" "update" "Safe production update: systemd units, munge drop-in & CLI tools"
 	@printf "  $(C_CYAN)%-20s$(C_RESET) %s\n" "setup-tools" "Install/update all CLI tools from files/tools/ to /usr/local/sbin"
 	@printf "  $(C_CYAN)%-20s$(C_RESET) %s\n" "reboot" "Reboot machine to apply kernel and system service updates"
 	@echo ""
@@ -129,7 +130,10 @@ docker: check-root ## [Step 5] Install Docker CE & container runtime
 # ------------------------------------------------------------------------------
 # Cluster Operations:
 # ------------------------------------------------------------------------------
-.PHONY: setup-tools resolv reconfig undrain reserve status build-slurm reboot
+.PHONY: update setup-tools resolv reconfig undrain reserve status build-slurm reboot
+update: check-root ## Safe production update (systemd units, munge drop-in & CLI tools)
+	@bash ./$(SCRIPTS_DIR)/update_services.sh
+
 setup-tools: check-root ## [Step 6] Deploy/update all CLI tools from files/tools/ to /usr/local/sbin
 	@./$(SCRIPTS_DIR)/06_setup_tools.sh
 

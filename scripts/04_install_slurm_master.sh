@@ -86,13 +86,24 @@ if [ -d "$SLURM_BUILD_DIR" ] && [ -f /etc/slurm/slurm.conf ]; then
     chmod 644 "$SLURM_BUILD_DIR/slurm.conf"
 fi
 
-# 5. Deploy systemd units
+# 5. Deploy systemd units & resilient munge drop-in
 if [ -f "$WORK_DIR/files/slurm/slurmdbd.service" ]; then
     cp "$WORK_DIR/files/slurm/slurmdbd.service" /etc/systemd/system/
 fi
 if [ -f "$WORK_DIR/files/slurm/slurmctld.service" ]; then
     cp "$WORK_DIR/files/slurm/slurmctld.service" /etc/systemd/system/
 fi
+mkdir -p /etc/systemd/system/munge.service.d
+cat << 'EOF' > /etc/systemd/system/munge.service.d/override.conf
+[Unit]
+After=network-online.target time-sync.target
+StartLimitIntervalSec=0
+
+[Service]
+Restart=on-failure
+RestartSec=5
+EOF
+chmod 0644 /etc/systemd/system/munge.service.d/override.conf
 
 # 6. Firewall Configuration (UFW)
 if command -v ufw &>/dev/null; then

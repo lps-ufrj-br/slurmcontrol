@@ -1,14 +1,18 @@
 [Unit]
 Description=Slurm DBD accounting daemon
-After=network.target munge.service
+After=network-online.target munge.service mariadb.service time-sync.target
+Wants=network-online.target mariadb.service
 ConditionPathExists=/etc/slurm/slurmdbd.conf
+StartLimitIntervalSec=0
 
 [Service]
 Type=forking
 EnvironmentFile=-/etc/sysconfig/slurmdbd
 ExecStart=/usr/sbin/slurmdbd $SLURMDBD_OPTIONS
 ExecReload=/bin/kill -HUP $MAINPID
-PIDFile=/var/run/slurmdbd.pid
+PIDFile=/run/slurmdbd.pid
+Restart=on-failure
+RestartSec=10
 
 [Install]
 WantedBy=multi-user.target
